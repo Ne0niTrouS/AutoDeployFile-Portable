@@ -18,22 +18,51 @@ public sealed class DeployService(BackupService backup)
         var completed = 0;
         foreach (var file in selected)
         {
-            ct.ThrowIfCancellationRequested(); try
+            // Cancellation is checked between files so the deployment always stops on a whole-file
+            // boundary: every file is either fully deployed, fully backed up and deployed, or untouched.
+            if (ct.IsCancellationRequested) { result.Cancelled = true; file.Status = "Cancelled"; log.Write($"CANCELLED before {file.RelativePath}"); break; }
+            try
             {
                 file.Status = file.Exists ? "Compressing" : "Deploying"; log.Write($"[{DateTime.Now:HH:mm:ss}] START {file.RelativePath} -> {file.Destination}");
+                string? backupPath = null;
                 if (file.Exists)
                 {
-                    var zip = await backup.BackupAsync(file.Destination, DateTime.Now, ct); result.Backups++; result.BackupFiles.Add(Path.GetRelativePath(targetRoot, zip)); log.Write($"BACKUP SUCCESS: {zip}");
+                    backupPath = await backup.BackupAsync(file.Destination, DateTime.Now, ct); result.Backups++; result.BackupFiles.Add(Path.GetRelativePath(targetRoot, backupPath)); log.Write($"BACKUP SUCCESS: {backupPath}");
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(file.Destination)!);
                 file.Status = "Deploying"; await CopyAsync(file.SourcePath, file.Destination, ct); file.Status = "Success"; file.Action = file.Exists ? "Backup + Deploy" : "Deploy"; result.Successful++; result.DeployedFiles.Add(file.RelativePath); log.Write("DEPLOY SUCCESS");
+                // Recorded only once the file is actually in place, so a restore never acts on a file this run did not write.
+                result.Restorable.Add(new DeployedItem(file.RelativePath, file.Destination, file.Exists, backupPath));
+            }
+            catch (OperationCanceledException)
+            {
+                // The partially written file was staged beside the target and has already been removed,
+                // so the existing target file is still exactly what its backup ZIP contains.
+                result.Cancelled = true; file.Status = "Cancelled"; log.Write($"CANCELLED during {file.RelativePath}; target left unchanged"); completed++; progress?.Report((completed, file, result.Backups, result.Errors)); break;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException)
-            { file.Status = "Error"; result.ErrorDetails.Add((file.RelativePath, ex.Message)); log.Write($"ERROR {file.RelativePath}: {ex.Message}"); }
-            finally { completed++; progress?.Report((completed, file, result.Backups, result.Errors)); }
+            { file.Status = "Error"; result.ErrorDetails.Add((file.RelativePath, ex.Message)); log.Write($"ERROR {file.RelativePath}: {ex.Message}"); completed++; progress?.Report((completed, file, result.Backups, result.Errors)); continue; }
+            completed++; progress?.Report((completed, file, result.Backups, result.Errors));
         }
         WriteSummary(log, result, start); return result;
     }
-    static async Task CopyAsync(string source, string destination, CancellationToken ct) { await using var input = File.OpenRead(source); await using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true); await input.CopyToAsync(output, ct); }
-    static void WriteSummary(LoggingService log, DeployResult r, DateTime start) => log.Write($"SUMMARY{Environment.NewLine}Total Files: {r.Total}{Environment.NewLine}Successful: {r.Successful}{Environment.NewLine}New Files: {r.NewFiles}{Environment.NewLine}Existing Files: {r.ExistingFiles}{Environment.NewLine}Compressed Backups: {r.Backups}{Environment.NewLine}Errors: {r.Errors}{Environment.NewLine}End Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}Duration: {DateTime.Now - start}{Environment.NewLine}Final Status: {(r.Errors == 0 ? "SUCCESS" : "COMPLETED WITH ERRORS")}");
+
+    /// <summary>
+    /// Copies through a staging file next to the destination and then replaces the destination in one
+    /// move, so a cancelled or failed copy can never leave a truncated file where the target used to be.
+    /// </summary>
+    static async Task CopyAsync(string source, string destination, CancellationToken ct)
+    {
+        var staging = destination + ".deploytmp";
+        try
+        {
+            await using (var input = File.OpenRead(source))
+            await using (var output = new FileStream(staging, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                await input.CopyToAsync(output, ct);
+            File.Move(staging, destination, true);
+        }
+        catch { if (File.Exists(staging)) { try { File.Delete(staging); } catch { /* The staging file is inert; the target is what must stay correct. */ } } throw; }
+    }
+
+    static void WriteSummary(LoggingService log, DeployResult r, DateTime start) => log.Write($"SUMMARY{Environment.NewLine}Total Files: {r.Total}{Environment.NewLine}Successful: {r.Successful}{Environment.NewLine}New Files: {r.NewFiles}{Environment.NewLine}Existing Files: {r.ExistingFiles}{Environment.NewLine}Compressed Backups: {r.Backups}{Environment.NewLine}Errors: {r.Errors}{Environment.NewLine}Cancelled: {r.Cancelled}{Environment.NewLine}Not Attempted: {r.NotAttempted}{Environment.NewLine}End Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}Duration: {DateTime.Now - start}{Environment.NewLine}Final Status: {(r.Cancelled ? "CANCELLED BY USER" : r.Errors == 0 ? "SUCCESS" : "COMPLETED WITH ERRORS")}");
 }

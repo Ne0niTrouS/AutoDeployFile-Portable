@@ -1,15 +1,66 @@
-<Window x:Class="AutoDeployFilePortable.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AutoDeployFile Portable" Icon="Assets/app.png" Height="720" Width="1050" MinHeight="600" MinWidth="850" WindowStartupLocation="CenterScreen" Background="#F8FAFC">
+<Window x:Class="AutoDeployFilePortable.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AutoDeployFile Portable" Icon="Assets/app.png" Height="760" Width="1050" MinHeight="640" MinWidth="850" WindowStartupLocation="CenterScreen" Background="#F8FAFC" SourceInitialized="Window_SourceInitialized" Loaded="Window_Loaded" ContentRendered="Window_ContentRendered">
+ <Window.Resources>
+  <!-- A text box accepts drops by default, and a single control that does makes WPF register an OLE
+       drop target for the whole window, which this elevated process cannot use. This style covers the
+       text boxes declared here; it cannot reach the one inside the combo box template, which supplies
+       its own style, so MainWindow.EnableShellDrop revokes the registration at the window level. -->
+  <Style TargetType="TextBox"><Setter Property="AllowDrop" Value="False"/></Style>
+
+  <!-- The stock button chrome paints its own grey over Background when a button is disabled, which left
+       white text on grey and made the disabled Cancel button unreadable. These templates own every
+       state, so a disabled button reads as plain grey text on a light plate. -->
+  <Style x:Key="AccentButton" TargetType="Button">
+   <Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="20,7"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="MinWidth" Value="92"/><Setter Property="Cursor" Value="Hand"/><Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" CornerRadius="5" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.88"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.72"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="#E2E8F0"/><Setter Property="Foreground" Value="#94A3B8"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+
+  <Style x:Key="SecondaryButton" TargetType="Button">
+   <Setter Property="Foreground" Value="#0F172A"/><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#CBD5E1"/><Setter Property="Padding" Value="16,7"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="MinWidth" Value="92"/><Setter Property="Cursor" Value="Hand"/><Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#F1F5F9"/><Setter TargetName="Chrome" Property="BorderBrush" Value="#94A3B8"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#E2E8F0"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="#F8FAFC"/><Setter TargetName="Chrome" Property="BorderBrush" Value="#E2E8F0"/><Setter Property="Foreground" Value="#94A3B8"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+ </Window.Resources>
  <Grid Margin="24"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="110"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <TextBlock Text="AutoDeployFile Portable" FontSize="24" FontWeight="SemiBold" Foreground="#0F172A"/><TextBlock Grid.Row="0" Text="Safe file and folder deployment" Margin="270,8,0,0" Foreground="#64748B"/>
-  <Grid Grid.Row="1" Margin="0,16,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-   <TextBlock Text="Source Folder" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBox Grid.Column="1" Text="{Binding SourceFolder, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True"/><Button Grid.Column="2" Content="Browse" Command="{Binding BrowseSourceCommand}"/>
-   <TextBlock Grid.Row="1" Text="Target Folder" VerticalAlignment="Center" Margin="0,8,12,0"/><TextBox Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" Text="{Binding TargetFolder, UpdateSourceTrigger=PropertyChanged}"/><Button Grid.Row="1" Grid.Column="2" Margin="4,8,4,4" Content="Browse" Command="{Binding BrowseTargetCommand}"/>
-   <TextBlock Grid.Row="2" Text="Saved Target" VerticalAlignment="Center" Margin="0,8,12,0"/><StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,8,0,0"><ComboBox Width="190" ItemsSource="{Binding SavedTargetsView}" SelectedItem="{Binding SelectedTarget}" Text="{Binding TargetSearchText, UpdateSourceTrigger=PropertyChanged}" DisplayMemberPath="Name" IsEditable="True" IsTextSearchEnabled="False" MaxDropDownHeight="260" ScrollViewer.VerticalScrollBarVisibility="Auto" ToolTip="Type to search a saved target, or select one" DropDownOpened="SavedTargets_DropDownOpened"/><TextBox Width="185" Margin="8,0,0,0" Text="{Binding TargetName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Target name"/><Button Content="Save / Update" Command="{Binding SaveTargetCommand}"/><Button Content="Delete" Command="{Binding DeleteTargetCommand}"/></StackPanel><TextBlock Grid.Row="2" Grid.Column="2" Text="Type to search or select a saved target" Margin="8,10,0,0" Foreground="#64748B" FontSize="11"/>
+  <Grid Grid.Row="1" Margin="0,16,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+   <TextBlock Text="Deploy Mode" VerticalAlignment="Center" Margin="0,0,12,0"/><StackPanel Grid.Column="1" Orientation="Horizontal"><RadioButton GroupName="SourceMode" Content="Folder (deploy a whole folder tree)" IsChecked="{Binding IsFolderMode}" VerticalAlignment="Center" ToolTip="Default. Every file below the source folder keeps its full relative path."/><RadioButton GroupName="SourceMode" Content="File (deploy loose files into the target root)" IsChecked="{Binding IsFileMode}" Margin="20,0,0,0" VerticalAlignment="Center" ToolTip="Any number of files; each one lands directly in the target folder."/></StackPanel>
+   <TextBlock Grid.Row="1" Text="{Binding SourceLabel}" VerticalAlignment="Center" Margin="0,8,12,0"/><TextBox Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" Text="{Binding SourceFolder, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True" AllowDrop="False"/><Button Grid.Row="1" Grid.Column="2" Margin="4,8,4,4" Content="{Binding BrowseSourceText}" Command="{Binding BrowseSourceCommand}" Style="{StaticResource SecondaryButton}"/>
+   <TextBlock Grid.Row="2" Text="Target Folder" VerticalAlignment="Center" Margin="0,8,12,0"/><TextBox Grid.Row="2" Grid.Column="1" Margin="0,8,0,0" Text="{Binding TargetFolder, UpdateSourceTrigger=PropertyChanged}" AllowDrop="False"/><Button Grid.Row="2" Grid.Column="2" Margin="4,8,4,4" Content="Browse" Command="{Binding BrowseTargetCommand}" Style="{StaticResource SecondaryButton}"/>
+   <TextBlock Grid.Row="3" Text="Saved Target" VerticalAlignment="Center" Margin="0,8,12,0"/><StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,8,0,0"><ComboBox Width="190" ItemsSource="{Binding SavedTargetsView}" SelectedItem="{Binding SelectedTarget}" Text="{Binding TargetSearchText, UpdateSourceTrigger=PropertyChanged}" DisplayMemberPath="Name" IsEditable="True" IsTextSearchEnabled="False" AllowDrop="False" MaxDropDownHeight="260" ScrollViewer.VerticalScrollBarVisibility="Auto" ToolTip="Type to search a saved target, or select one" DropDownOpened="SavedTargets_DropDownOpened" DropDownClosed="SavedTargets_DropDownClosed"/><TextBox Width="185" Margin="8,0,0,0" Text="{Binding TargetName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Target name" AllowDrop="False"/><Button Content="Save / Update" Command="{Binding SaveTargetCommand}" Style="{StaticResource SecondaryButton}"/><Button Content="Delete" Command="{Binding DeleteTargetCommand}" Style="{StaticResource SecondaryButton}"/></StackPanel><TextBlock Grid.Row="3" Grid.Column="2" Text="Type to search or select a saved target" Margin="8,10,0,0" Foreground="#64748B" FontSize="11"/>
   </Grid>
-  <Border Grid.Row="2" Margin="0,8" BorderBrush="#93C5FD" BorderThickness="2" CornerRadius="8" Background="#EFF6FF" AllowDrop="True" DragOver="DropZone_DragOver" Drop="DropZone_Drop"><StackPanel VerticalAlignment="Center"><TextBlock Text="Drag &amp; Drop Folder Here" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="17" Foreground="#1D4ED8"/><TextBlock Text="Drop a folder here to select it" HorizontalAlignment="Center" Margin="0,6" Foreground="#64748B"/></StackPanel></Border>
+  <!-- No AllowDrop here. An element with AllowDrop registers a WPF OLE drop target, and OLE drag-and-drop
+       cannot cross from Explorer into this elevated process, so the pointer would show the no-drop cursor
+       over exactly this area. Without an OLE target, ole32 delivers the drop as WM_DROPFILES instead,
+       which MainWindow handles for the whole window. -->
+  <Border Grid.Row="2" Margin="0,8" BorderBrush="#93C5FD" BorderThickness="2" CornerRadius="8" Background="#EFF6FF"><StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding DropHint}" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="17" Foreground="#1D4ED8"/><TextBlock Text="{Binding DropSubHint}" HorizontalAlignment="Center" Margin="0,6" Foreground="#64748B"/></StackPanel></Border>
   <DataGrid Grid.Row="3" Margin="0,12" ItemsSource="{Binding Files}" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="False" HeadersVisibility="Column" AlternatingRowBackground="#F1F5F9"><DataGrid.Columns><DataGridCheckBoxColumn Header="Select" Binding="{Binding IsSelected}" Width="55"/><DataGridTextColumn Header="Relative Path" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True"/><DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="85" IsReadOnly="True"/><DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="2*" IsReadOnly="True"/><DataGridCheckBoxColumn Header="Exists" Binding="{Binding Exists}" Width="60" IsReadOnly="True"/><DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="130" IsReadOnly="True"/><DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="120" IsReadOnly="True"/></DataGrid.Columns></DataGrid>
   <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,4"><CheckBox Content="Dry Run (analyze only; no files are modified)" IsChecked="{Binding DryRun}" VerticalAlignment="Center"/><TextBlock Text="{Binding Status}" Margin="22,3,0,0" Foreground="#475569"/></StackPanel>
   <Grid Grid.Row="5" Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><ProgressBar Height="20" Minimum="0" Maximum="100" Value="{Binding Progress}"/><TextBlock Grid.Column="1" Text="{Binding Progress, StringFormat={}{0:F0}%}" Margin="10,1,0,0" FontWeight="SemiBold"/></Grid>
-  <Grid Grid.Row="6" Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="{Binding CurrentFile}" Foreground="#475569"/><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding ProgressText}"/><TextBlock Text="{Binding BackupText}" Margin="18,0,0,0"/><TextBlock Text="{Binding ErrorText}" Margin="18,0,0,0"/></StackPanel><TextBlock Text="NeOniTrouS" Margin="0,12,0,0" FontSize="11" Foreground="#64748B"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom"><Button Content="Deploy" Command="{Binding DeployCommand}" Background="#2563EB" Foreground="White"/><Button Content="Clear" Command="{Binding ClearCommand}"/><Button Content="Exit" Command="{Binding ExitCommand}"/></StackPanel></Grid>
+  <Grid Grid.Row="6" Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="{Binding CurrentFile}" Foreground="#475569"/><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding ProgressText}"/><TextBlock Text="{Binding BackupText}" Margin="18,0,0,0"/><TextBlock Text="{Binding ErrorText}" Margin="18,0,0,0"/></StackPanel><TextBlock Text="NeOniTrouS" Margin="0,12,0,0" FontSize="11" Foreground="#64748B"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom"><Button Content="Deploy" Command="{Binding DeployCommand}" Style="{StaticResource AccentButton}" Background="#2563EB"/><Button Content="Cancel" Command="{Binding CancelCommand}" Style="{StaticResource AccentButton}" Background="#DC2626" ToolTip="Stop after the file currently being deployed; files already deployed and their backups are kept."/><Button Content="Clear" Command="{Binding ClearCommand}" Style="{StaticResource SecondaryButton}"/><Button Content="Exit" Command="{Binding ExitCommand}" Style="{StaticResource SecondaryButton}"/></StackPanel></Grid>
  </Grid>
 </Window>
