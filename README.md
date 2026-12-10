@@ -14,7 +14,7 @@ AutoDeployFile Portable is a Windows x64 WPF application for safely deploying fi
 - Deploy new files and, before every overwrite, create a Windows Explorer-compatible ZIP backup in the target file's own folder.
 - Backup names use `Original_YYYYMMDDHHMMSS.zip`, with `_01`, `_02`, and so on to prevent collisions. Each ZIP contains the original filename.
 - Cancel a running deployment at any time. Cancellation stops on a whole-file boundary, so every file is either fully deployed or entirely untouched.
-- Restore the target after a deployment that failed or was cancelled: overwritten files come back out of their backup ZIPs and newly added files are removed again.
+- Restore any deployment, even after the app was closed or crashed: every deployment saves a restore point, overwritten files come back out of their backup ZIPs, newly added files are removed, and a deployment that hits an error can be undone automatically.
 - Dry Run analyzes files, existing targets, and directories that would be created without creating target folders, ZIPs, or copies.
 - Responsive asynchronous scanning, archiving, and copying; per-file errors are recorded and do not stop other files.
 - A unique detailed log is written for every deployment under `Logs\YYYYMMDD\Deploy_YYYYMMDD_HHmmss.log` alongside the EXE.
@@ -69,18 +69,27 @@ For existing target files, the application first archives the exact old file. It
 - The file in flight is either completed or left exactly as it was, including its backup.
 - Remaining files are never touched and are counted as *Not Attempted* in the result window and the log.
 
-## Restoring after a failed or cancelled deployment
+## Restoring a deployment
 
-When a deployment ends with errors or is cancelled part way through, the result window shows a **Restore Target** button. It undoes exactly what that deployment wrote, in reverse order:
+Every deployment that is not a dry run saves a **restore point** before it touches the first file, as `Logs\YYYYMMDD\Deploy_YYYYMMDD_HHmmss.restore.json` next to its log. It is updated after every file, so it survives closing the result window, restarting the application, and even a crash or power loss part way through.
+
+A restore undoes exactly what that deployment wrote, in reverse order:
 
 - A file that already existed is expanded back out of its own backup ZIP, through a staging file, so a failed restore can never leave a half-written file either.
 - A file that this deployment added is deleted again.
-- A folder that this deployment created is removed only if it is empty afterwards, so a folder that already held other files is left alone.
+- A folder that this deployment created (including every new parent folder) is removed only if it is empty afterwards, so a folder that already held other files is left alone.
 - Backup ZIP files are kept, and files this deployment never touched are never touched by the restore.
+- Each file is first compared with the SHA-256 of the content the deployment wrote. A file that has changed since (edited by hand, or replaced by a later deployment) is skipped and reported instead of being overwritten. To go back several deployments on the same target, restore the newest one first.
+- If some files cannot be restored (for example a locked file), the restore point stays open and running the restore again finishes only the remaining files.
 
-Restore writes its own log next to the deployment log, as `Logs\YYYYMMDD\Restore_YYYYMMDD_HHmmss.log`. The button disappears once it has run, because the archives have already been put back and a second pass would only report files it has already removed as missing.
+There are four ways to restore:
 
-The button does not appear for a dry run, which wrote nothing, or for a deployment that finished without errors.
+1. **Auto restore if deployment has errors** (main window, off by default so existing behaviour is unchanged): when any file fails, everything the deployment already wrote is undone immediately, so the target is never left half old and half new.
+2. **Restore Target** in the result window after a deployment with errors or a cancelled one. After a clean deployment the same button reads **Undo Deployment**, for when the right files were not the ones deployed.
+3. **Restore History** in the main window lists every restore point, newest first, and restores any of them at any later time.
+4. On start-up, a restore point still marked as running belongs to a deployment that never finished. It is marked **Interrupted** and the application offers to open Restore History.
+
+Restore writes its own log next to the deployment log, as `Logs\YYYYMMDD\Restore_YYYYMMDD_HHmmss.log`, and the restore point records when it was restored.
 
 ## Log contents and errors
 

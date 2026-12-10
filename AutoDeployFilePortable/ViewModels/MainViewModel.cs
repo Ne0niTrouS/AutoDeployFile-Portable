@@ -9,10 +9,12 @@ using AutoDeployFilePortable.Services;
 namespace AutoDeployFilePortable.ViewModels;
 public sealed class MainViewModel : INotifyPropertyChanged
 {
-    readonly FileScanner _scanner = new(); readonly DeployService _deployer = new(new BackupService(new ZipService()));
+    readonly FileScanner _scanner = new();
+    // One restore point store shared by deploy, automatic restore and the history window, so all three see the same files.
+    readonly RestorePointService _restorePoints = new(); readonly RestoreService _restorer; readonly DeployService _deployer;
     readonly TargetProfileService _targetProfiles = new();
     CancellationTokenSource? _cancellation;
-    string _sourceFolder = "", _targetFolder = "", _targetName = "", _targetSearchText = "", _status = "Choose a source and target folder.", _currentFile = "", _progressText = "0 / 0 files", _backupText = "Backups: 0", _errorText = "Errors: 0"; TargetProfile? _selectedTarget; double _progress; bool _dryRun, _isBusy; SourceMode _mode = SourceMode.Folder;
+    string _sourceFolder = "", _targetFolder = "", _targetName = "", _targetSearchText = "", _status = "Choose a source and target folder.", _currentFile = "", _progressText = "0 / 0 files", _backupText = "Backups: 0", _errorText = "Errors: 0"; TargetProfile? _selectedTarget; double _progress; bool _dryRun, _autoRestore, _isBusy, _checkedInterrupted; SourceMode _mode = SourceMode.Folder;
     public ObservableCollection<DeployFile> Files { get; } = [];
     public ObservableCollection<TargetProfile> SavedTargets { get; } = [];
     public ICollectionView SavedTargetsView { get; }
@@ -58,10 +60,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string ErrorText { get => _errorText; set { _errorText = value; Changed(); } }
     public double Progress { get => _progress; set { _progress = value; Changed(); } }
     public bool DryRun { get => _dryRun; set { _dryRun = value; Changed(); } }
+    /// <summary>Undo the files a deployment wrote as soon as it ends with an error. Off by default, so a deployment behaves exactly as before unless this is ticked.</summary>
+    public bool AutoRestoreOnError { get => _autoRestore; set { _autoRestore = value; Changed(); } }
     public bool IsBusy { get => _isBusy; set { _isBusy = value; Changed(); CommandManager.InvalidateRequerySuggested(); } }
-    public ICommand BrowseSourceCommand { get; } public ICommand BrowseTargetCommand { get; } public ICommand SaveTargetCommand { get; } public ICommand DeleteTargetCommand { get; } public ICommand DeployCommand { get; } public ICommand CancelCommand { get; } public ICommand ClearCommand { get; } public ICommand ExitCommand { get; }
+    public ICommand BrowseSourceCommand { get; } public ICommand BrowseTargetCommand { get; } public ICommand SaveTargetCommand { get; } public ICommand DeleteTargetCommand { get; } public ICommand DeployCommand { get; } public ICommand CancelCommand { get; } public ICommand ClearCommand { get; } public ICommand ExitCommand { get; } public ICommand RestoreHistoryCommand { get; }
     public MainViewModel()
     {
+        _restorer = new RestoreService(new ZipService(), _restorePoints); _deployer = new DeployService(new BackupService(new ZipService()), _restorePoints, _restorer);
+        RestoreHistoryCommand = new RelayCommand(_ => ShowRestoreHistory(), _ => !IsBusy);
         BrowseSourceCommand = new RelayCommand(async _ => await BrowseAsync(true), _ => !IsBusy); BrowseTargetCommand = new RelayCommand(async _ => await BrowseAsync(false), _ => !IsBusy);
         SaveTargetCommand = new RelayCommand(_ => SaveTarget(), _ => !IsBusy); DeleteTargetCommand = new RelayCommand(_ => DeleteTarget(), _ => !IsBusy && SelectedTarget is not null);
         DeployCommand = new RelayCommand(async _ => await DeployAsync(), _ => !IsBusy); CancelCommand = new RelayCommand(_ => Cancel(), _ => IsBusy && _cancellation is { IsCancellationRequested: false });
@@ -204,16 +210,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _cancellation = deployment; IsBusy = true; Progress = 0; Status = DryRun ? "Analyzing dry run..." : "Deploying...";
             var p = new Progress<(int done, DeployFile file, int backups, int errors)>(x => { Progress = selected.Count == 0 ? 0 : x.done * 100d / selected.Count; ProgressText = $"{x.done} / {selected.Count} files"; CurrentFile = x.file.RelativePath; BackupText = $"Backups: {x.backups}"; ErrorText = $"Errors: {x.errors}"; });
             var sourceDescription = Mode == SourceMode.Folder ? SourceFolder : $"File mode: {selected.Count} file(s) from {SourceFolder}";
-            var result = await _deployer.DeployAsync(Files, TargetFolder, new DeployOptions { DryRun = DryRun }, p, deployment.Token, sourceDescription);
+            var result = await _deployer.DeployAsync(Files, TargetFolder, new DeployOptions { DryRun = DryRun, AutoRestoreOnError = AutoRestoreOnError }, p, deployment.Token, sourceDescription);
             if (result.Cancelled) Status = $"Deployment cancelled. {result.Successful} of {result.Total} file(s) were deployed.";
             else if (DryRun) { Progress = 100; ProgressText = $"{result.Total} / {result.Total} files"; BackupText = $"Would backup: {result.ExistingFiles}"; Status = "Dry run completed; no files were modified."; }
+            else if (result.AutoRestore is { } auto) { Progress = 100; Status = auto.Errors == 0 ? "Deployment failed; the target was restored automatically." : $"Deployment failed; automatic restore finished with {auto.Errors} error(s)."; }
             else { Progress = 100; Status = result.Errors == 0 ? "Deployment completed successfully." : "Deployment completed with errors."; }
             // Do not use a nested modal dispatcher here. A normal owned window keeps the
             // main UI responsive and always lets Windows paint the final result first.
             IsBusy = false;
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
-                var resultWindow = new Views.DeployResultWindow(result, TargetFolder, Clear)
+                var resultWindow = new Views.DeployResultWindow(result, TargetFolder, Clear, _restorer)
                 {
                     Owner = Application.Current.MainWindow
                 };
@@ -224,6 +231,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
         catch (OperationCanceledException) { Status = "Deployment cancelled before any file was processed."; }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Deployment failed", MessageBoxButton.OK, MessageBoxImage.Error); Status = "Deployment failed."; }
         finally { _cancellation = null; IsBusy = false; }
+    }
+    void ShowRestoreHistory()
+    {
+        var window = new Views.RestoreHistoryWindow(_restorePoints, _restorer) { Owner = Application.Current.MainWindow };
+        window.ShowDialog();
+        UpdateAnalysis();
+    }
+
+    /// <summary>
+    /// Called once the main window is shown. A restore point still marked Running belongs to a deployment
+    /// whose process stopped without finishing (crash, forced close, power loss), so the target may be
+    /// half deployed. The user is told and offered the restore history straight away.
+    /// </summary>
+    public void CheckInterruptedDeployments()
+    {
+        if (_checkedInterrupted) return; _checkedInterrupted = true;
+        List<DeployManifest> interrupted;
+        try { interrupted = _restorePoints.MarkInterrupted(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        if (interrupted.Count == 0) return;
+        var list = string.Join(Environment.NewLine, interrupted.Take(5).Select(m => $"  {m.StartTime:yyyy-MM-dd HH:mm:ss}  {m.Target}  ({m.Items.Count} file(s) written)"));
+        var text = $"{interrupted.Count} deployment(s) stopped before finishing, so the target may be partly deployed:\n\n{list}\n\nOpen Restore History to put the target back?";
+        if (MessageBox.Show(text, "Interrupted deployment", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) ShowRestoreHistory();
     }
     void Clear() { Mode = SourceMode.Folder; SourceFolder = ""; TargetFolder = ""; TargetName = ""; SelectedTarget = null; Files.Clear(); Progress = 0; ProgressText = "0 / 0 files"; CurrentFile = ""; BackupText = "Backups: 0"; ErrorText = "Errors: 0"; Status = "Choose a source and target folder."; DryRun = false; }
     void Exit() { if (IsBusy && MessageBox.Show("Deployment is currently running.\nAre you sure you want to exit?", "Confirm exit", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return; Application.Current.Shutdown(); }

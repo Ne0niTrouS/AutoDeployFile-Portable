@@ -9,4 +9,8 @@ public sealed class DeployResult
     /// <summary>Everything this deployment actually wrote, in the order it was written, so it can be undone in reverse.</summary>
     public List<DeployedItem> Restorable { get; } = [];
     public string? LogPath { get; set; }
+    /// <summary>The restore point saved to disk for this deployment; null for a dry run.</summary>
+    public DeployManifest? RestorePoint { get; set; }
+    /// <summary>Set when the deployment was undone automatically because it ended with errors.</summary>
+    public RestoreResult? AutoRestore { get; set; }
 }

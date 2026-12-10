@@ -105,6 +105,60 @@ try
     Assert(Directory.Exists(Path.Combine(keepTarget, "sub")), "a directory that still holds files is kept");
     Assert(File.Exists(Path.Combine(keepTarget, "sub", "unrelated.txt")), "unrelated files are never touched");
 
+    // Restore points: saved to disk, reloadable after the app restarts, and restorable from there.
+    var points = new RestorePointService(Path.Combine(root, "Logs")); var pointRestorer = new RestoreService(new ZipService(), points);
+    var pointService = new DeployService(new BackupService(new ZipService()), points, pointRestorer);
+    var pointSource = Path.Combine(root, "pointSource"); var pointTarget = Path.Combine(root, "pointTarget");
+    Directory.CreateDirectory(Path.Combine(pointSource, "a", "b")); Directory.CreateDirectory(pointTarget);
+    await File.WriteAllTextAsync(Path.Combine(pointSource, "keep.txt"), "v2"); await File.WriteAllTextAsync(Path.Combine(pointSource, "a", "b", "deep.txt"), "deep");
+    await File.WriteAllTextAsync(Path.Combine(pointTarget, "keep.txt"), "v1");
+    var pointDeploy = await pointService.DeployAsync(await scanner.ScanAsync(pointSource), pointTarget, new DeployOptions());
+    Assert(pointDeploy.RestorePoint?.ManifestPath is { } mp && File.Exists(mp), "restore point is written beside the log");
+    Assert(pointDeploy.Restorable.All(i => i.DeployedHash is not null), "deployed content hash is recorded");
+    Assert(pointDeploy.DirectoriesToCreate.Count == 2, "every missing ancestor folder is recorded");
+    var reloaded = points.LoadAll().Single(m => m.Target == pointTarget);
+    Assert(reloaded.Status == DeployManifestStatus.Completed && reloaded.Items.Count == 2 && reloaded.CanRestore, "restore point reloads from disk");
+    var fromDisk = await pointRestorer.RestoreAsync(reloaded);
+    Assert(fromDisk.Errors == 0 && await File.ReadAllTextAsync(Path.Combine(pointTarget, "keep.txt")) == "v1", "restore from a reloaded restore point");
+    Assert(!Directory.Exists(Path.Combine(pointTarget, "a")), "the whole new folder branch is removed");
+    Assert(points.Load(reloaded.ManifestPath!)!.IsRestored, "restore point is marked restored on disk");
+
+    // A file changed after the deployment is skipped, never overwritten, and the point stays usable.
+    var changed = await pointService.DeployAsync(await scanner.ScanAsync(pointSource), pointTarget, new DeployOptions());
+    await File.WriteAllTextAsync(Path.Combine(pointTarget, "keep.txt"), "edited-later");
+    var changedRestore = await pointRestorer.RestoreAsync(points.Load(changed.RestorePoint!.ManifestPath!)!);
+    Assert(changedRestore.SkippedChanged.SequenceEqual(["keep.txt"]) && changedRestore.Errors == 1, "changed file is reported");
+    Assert(await File.ReadAllTextAsync(Path.Combine(pointTarget, "keep.txt")) == "edited-later", "changed file is left as it is");
+    Assert(!File.Exists(Path.Combine(pointTarget, "a", "b", "deep.txt")), "unchanged files are still restored");
+    var partial = points.Load(changed.RestorePoint!.ManifestPath!)!;
+    Assert(!partial.IsRestored && partial.CanRestore && partial.RestoredItems.Count == 1, "a partial restore keeps the point open");
+    await File.WriteAllTextAsync(Path.Combine(pointTarget, "keep.txt"), "v2");
+    var retry = await pointRestorer.RestoreAsync(partial);
+    Assert(retry.Total == 1 && retry.Errors == 0 && await File.ReadAllTextAsync(Path.Combine(pointTarget, "keep.txt")) == "v1", "retry finishes only the remaining file");
+    Assert(points.Load(partial.ManifestPath!)!.IsRestored, "retry closes the restore point");
+
+    // A restore point left Running by a crashed process is reported as interrupted.
+    var crashed = new DeployManifest { ManifestPath = Path.Combine(root, "Logs", "x", "Deploy_crash" + RestorePointService.Extension), Target = pointTarget, StartTime = DateTime.Now, Items = [new DeployedItem("z.txt", Path.Combine(pointTarget, "z.txt"), false, null)] };
+    points.Save(crashed);
+    var interrupted = points.MarkInterrupted();
+    Assert(interrupted.Count == 1 && points.Load(crashed.ManifestPath)!.Status == DeployManifestStatus.Interrupted, "crashed deployment is marked interrupted");
+    Assert(points.MarkInterrupted().Count == 0, "interrupted deployments are reported once");
+
+    // Auto restore: a deployment that hits an error undoes the files it already wrote.
+    var autoSource = Path.Combine(root, "autoSource"); var autoTarget = Path.Combine(root, "autoTarget"); Directory.CreateDirectory(autoSource); Directory.CreateDirectory(autoTarget);
+    await File.WriteAllTextAsync(Path.Combine(autoSource, "1.txt"), "new-1"); await File.WriteAllTextAsync(Path.Combine(autoSource, "2.txt"), "new-2"); await File.WriteAllTextAsync(Path.Combine(autoSource, "3.txt"), "new-3");
+    await File.WriteAllTextAsync(Path.Combine(autoTarget, "1.txt"), "old-1");
+    var autoFiles = await scanner.ScanAsync(autoSource);
+    File.Delete(autoFiles.Single(f => f.RelativePath == "3.txt").SourcePath); // makes the last file fail
+    var auto = await pointService.DeployAsync(autoFiles, autoTarget, new DeployOptions { AutoRestoreOnError = true });
+    Assert(auto.Errors == 1 && auto.Successful == 2, "auto-restore scenario has an error");
+    Assert(auto.AutoRestore is { Errors: 0, RestoredFromBackup: 1, RemovedNewFiles: 1 }, "auto restore runs on error");
+    Assert(await File.ReadAllTextAsync(Path.Combine(autoTarget, "1.txt")) == "old-1" && !File.Exists(Path.Combine(autoTarget, "2.txt")), "auto restore puts the target back");
+    Assert(points.Load(auto.RestorePoint!.ManifestPath!)!.IsRestored, "auto restore marks the point restored");
+    await File.WriteAllTextAsync(Path.Combine(autoSource, "3.txt"), "new-3");
+    var noAuto = await pointService.DeployAsync(await scanner.ScanAsync(autoSource), autoTarget, new DeployOptions { AutoRestoreOnError = true });
+    Assert(noAuto.Errors == 0 && noAuto.AutoRestore is null, "a clean deployment is not auto restored");
+
     Console.WriteLine("All dependency-free tests passed.");
 }
 finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
