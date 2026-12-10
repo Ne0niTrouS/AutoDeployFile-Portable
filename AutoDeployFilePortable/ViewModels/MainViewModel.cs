@@ -14,7 +14,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     readonly RestorePointService _restorePoints = new(); readonly RestoreService _restorer; readonly DeployService _deployer;
     readonly TargetProfileService _targetProfiles = new();
     CancellationTokenSource? _cancellation;
-    string _sourceFolder = "", _targetFolder = "", _targetName = "", _targetSearchText = "", _status = "Choose a source and target folder.", _currentFile = "", _progressText = "0 / 0 files", _backupText = "Backups: 0", _errorText = "Errors: 0"; TargetProfile? _selectedTarget; double _progress; bool _dryRun, _autoRestore = true, _isBusy, _checkedInterrupted; SourceMode _mode = SourceMode.Folder;
+    string _sourceFolder = "", _targetFolder = "", _targetName = "", _targetSearchText = "", _status = "Choose a source and target folder.", _currentFile = "", _progressText = "0 / 0 files", _backupText = "Backups: 0", _errorText = "Errors: 0"; TargetProfile? _selectedTarget; double _progress; bool _dryRun, _autoRestore, _isBusy, _checkedInterrupted; SourceMode _mode = SourceMode.Folder;
     public ObservableCollection<DeployFile> Files { get; } = [];
     public ObservableCollection<TargetProfile> SavedTargets { get; } = [];
     public ICollectionView SavedTargetsView { get; }
@@ -60,7 +60,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string ErrorText { get => _errorText; set { _errorText = value; Changed(); } }
     public double Progress { get => _progress; set { _progress = value; Changed(); } }
     public bool DryRun { get => _dryRun; set { _dryRun = value; Changed(); } }
-    /// <summary>Undo the files a deployment wrote as soon as it ends with an error. On by default.</summary>
+    /// <summary>Undo the files a deployment wrote as soon as it ends with an error. Off by default, so a deployment behaves exactly as before unless this is ticked.</summary>
     public bool AutoRestoreOnError { get => _autoRestore; set { _autoRestore = value; Changed(); } }
     public bool IsBusy { get => _isBusy; set { _isBusy = value; Changed(); CommandManager.InvalidateRequerySuggested(); } }
     public ICommand BrowseSourceCommand { get; } public ICommand BrowseTargetCommand { get; } public ICommand SaveTargetCommand { get; } public ICommand DeleteTargetCommand { get; } public ICommand DeployCommand { get; } public ICommand CancelCommand { get; } public ICommand ClearCommand { get; } public ICommand ExitCommand { get; } public ICommand RestoreHistoryCommand { get; }

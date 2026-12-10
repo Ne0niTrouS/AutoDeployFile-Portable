@@ -84,7 +84,7 @@ A restore undoes exactly what that deployment wrote, in reverse order:
 
 There are four ways to restore:
 
-1. **Auto restore if deployment has errors** (main window, on by default): when any file fails, everything the deployment already wrote is undone immediately, so the target is never left half old and half new.
+1. **Auto restore if deployment has errors** (main window, off by default so existing behaviour is unchanged): when any file fails, everything the deployment already wrote is undone immediately, so the target is never left half old and half new.
 2. **Restore Target** in the result window after a deployment with errors or a cancelled one. After a clean deployment the same button reads **Undo Deployment**, for when the right files were not the ones deployed.
 3. **Restore History** in the main window lists every restore point, newest first, and restores any of them at any later time.
 4. On start-up, a restore point still marked as running belongs to a deployment that never finished. It is marked **Interrupted** and the application offers to open Restore History.
