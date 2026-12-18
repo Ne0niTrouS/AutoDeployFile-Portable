@@ -1,0 +1,55 @@
+<Window x:Class="AutoDeployFilePortable.Views.RestoreHistoryWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Restore History" Width="980" Height="600" MinWidth="720" MinHeight="420" WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip">
+ <Window.Resources>
+  <!-- Same button templates as the other windows, so a disabled button stays readable. -->
+  <Style x:Key="AccentButton" TargetType="Button">
+   <Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="20,7"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="MinWidth" Value="92"/><Setter Property="Cursor" Value="Hand"/><Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" CornerRadius="5" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.88"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.72"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="#E2E8F0"/><Setter Property="Foreground" Value="#94A3B8"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="SecondaryButton" TargetType="Button">
+   <Setter Property="Foreground" Value="#0F172A"/><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#CBD5E1"/><Setter Property="Padding" Value="16,7"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="MinWidth" Value="92"/><Setter Property="Cursor" Value="Hand"/><Setter Property="SnapsToDevicePixels" Value="True"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" CornerRadius="5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#F1F5F9"/><Setter TargetName="Chrome" Property="BorderBrush" Value="#94A3B8"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="#E2E8F0"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Background" Value="#F8FAFC"/><Setter TargetName="Chrome" Property="BorderBrush" Value="#E2E8F0"/><Setter Property="Foreground" Value="#94A3B8"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+ </Window.Resources>
+ <Grid Margin="22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="140"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel><TextBlock Text="Restore History" FontSize="22" FontWeight="SemiBold"/><TextBlock Margin="0,6,0,10" Foreground="#475569" TextWrapping="Wrap" Text="Every deployment saves a restore point. Pick one to put its target back the way it was before that deployment: overwritten files come back out of their backup ZIP and files it added are removed. To go back several deployments on the same target, restore the newest one first."/></StackPanel>
+  <DataGrid x:Name="HistoryGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" AlternatingRowBackground="#F1F5F9" AllowDrop="False" SelectionChanged="Grid_SelectionChanged" MouseDoubleClick="Grid_MouseDoubleClick">
+   <DataGrid.Columns>
+    <DataGridTextColumn Header="Deployed" Binding="{Binding StartTime, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="140"/>
+    <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="160"/>
+    <DataGridTextColumn Header="Files Written" Binding="{Binding Items.Count}" Width="90"/>
+    <DataGridTextColumn Header="Errors" Binding="{Binding Errors}" Width="60"/>
+    <DataGridTextColumn Header="Target" Binding="{Binding Target}" Width="2*"/>
+    <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="*"/>
+   </DataGrid.Columns>
+  </DataGrid>
+  <TextBox x:Name="DetailsBox" Grid.Row="2" Margin="0,10,0,0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderBrush="#CBD5E1" AllowDrop="False"/>
+  <TextBlock x:Name="RestoreStatus" Grid.Row="3" Margin="0,10,0,0" Foreground="#B45309" TextWrapping="Wrap"/>
+  <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0"><Button x:Name="RestoreButton" Content="Restore Selected" Click="Restore_Click" Style="{StaticResource AccentButton}" Background="#B45309" MinWidth="140" IsEnabled="False"/><Button x:Name="LogButton" Content="Open Log" Click="OpenLog_Click" Style="{StaticResource SecondaryButton}" IsEnabled="False"/><Button x:Name="TargetButton" Content="Open Target Folder" Click="OpenTarget_Click" Style="{StaticResource SecondaryButton}" MinWidth="140" IsEnabled="False"/><Button Content="Refresh" Click="Refresh_Click" Style="{StaticResource SecondaryButton}"/><Button Content="Close" IsCancel="True" Click="Close_Click" Style="{StaticResource SecondaryButton}"/></StackPanel>
+ </Grid>
+</Window>

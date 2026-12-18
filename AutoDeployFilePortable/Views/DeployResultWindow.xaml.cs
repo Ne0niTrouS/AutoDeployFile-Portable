@@ -7,12 +7,22 @@ namespace AutoDeployFilePortable.Views;
 public partial class DeployResultWindow : Window
 {
     readonly string _target; readonly Action _clear; readonly DeployResult _result;
-    readonly RestoreService _restorer = new(new ZipService());
-    public DeployResultWindow(DeployResult result, string target, Action clear)
+    readonly RestoreService _restorer;
+    public DeployResultWindow(DeployResult result, string target, Action clear, RestoreService restorer)
     {
-        InitializeComponent(); _target = target; _clear = clear; _result = result; DataContext = new ResultDisplay(result);
-        // A deployment that finished cleanly needs no undo, and a dry run wrote nothing to undo.
-        if (!result.DryRun && result.Restorable.Count > 0 && (result.Errors > 0 || result.Cancelled)) RestoreButton.Visibility = Visibility.Visible;
+        InitializeComponent(); _target = target; _clear = clear; _result = result; _restorer = restorer; DataContext = new ResultDisplay(result);
+        if (result.AutoRestore is { } auto)
+        {
+            RestoreStatus.Visibility = Visibility.Visible;
+            RestoreStatus.Text = auto.Errors == 0 ? "The deployment had errors, so the target was restored automatically to how it was before." : $"The deployment had errors. Automatic restore finished with {auto.Errors} error(s); use Restore History to retry once the cause is fixed.";
+            DetailsBox.Text = RestoreText.Describe(auto) + Environment.NewLine + Environment.NewLine + DetailsBox.Text;
+        }
+        // A dry run wrote nothing to undo. A clean deployment can still be undone: it may have shipped the wrong files.
+        if (!result.DryRun && (result.RestorePoint?.CanRestore ?? result.Restorable.Count > 0))
+        {
+            RestoreButton.Visibility = Visibility.Visible;
+            if (result.Errors == 0 && !result.Cancelled) { RestoreButton.Style = (Style)FindResource("SecondaryButton"); RestoreButton.ClearValue(BackgroundProperty); RestoreButton.Content = "Undo Deployment"; }
+        }
     }
     void OpenTarget_Click(object sender, RoutedEventArgs e)
     {
@@ -38,10 +48,10 @@ public partial class DeployResultWindow : Window
             RestoreStatus.Text = restore.Errors == 0
                 ? $"Restore completed. {restore.RestoredFromBackup} file(s) restored from backup, {restore.RemovedNewFiles} new file(s) removed, {restore.RemovedDirectories.Count} empty folder(s) removed."
                 : $"Restore completed with {restore.Errors} error(s). {restore.RestoredFromBackup} file(s) restored from backup, {restore.RemovedNewFiles} new file(s) removed.";
-            DetailsBox.Text = Describe(restore) + Environment.NewLine + Environment.NewLine + DetailsBox.Text;
-            // Restoring twice from the same archives is harmless but pointless, and the second pass would
-            // report every already-removed file as missing, so the button is spent once it has run.
-            RestoreButton.Visibility = Visibility.Collapsed;
+            DetailsBox.Text = RestoreText.Describe(restore) + Environment.NewLine + Environment.NewLine + DetailsBox.Text;
+            // Files already put back are recorded in the restore point, so after a partial failure the
+            // button stays to finish the rest; once everything is back it is spent.
+            if (restore.Errors == 0) RestoreButton.Visibility = Visibility.Collapsed; else RestoreButton.IsEnabled = true;
         }
         catch (Exception ex)
         {
@@ -49,17 +59,6 @@ public partial class DeployResultWindow : Window
             RestoreButton.IsEnabled = true;
             MessageBox.Show(ex.Message, "Restore failed", MessageBoxButton.OK, MessageBoxImage.Error);
         }
-    }
-    static string Describe(RestoreResult r)
-    {
-        var b = new StringBuilder();
-        b.AppendLine(r.Errors == 0 ? "RESTORE COMPLETED" : "RESTORE COMPLETED WITH ERRORS");
-        b.AppendLine($"Restored from backup: {r.RestoredFromBackup}").AppendLine($"New files removed: {r.RemovedNewFiles}").AppendLine($"Empty directories removed: {r.RemovedDirectories.Count}").AppendLine($"Errors: {r.Errors}");
-        if (r.RestoredFiles.Count > 0) b.AppendLine().AppendLine("Restored:").AppendLine(string.Join(Environment.NewLine, r.RestoredFiles));
-        if (r.RemovedFiles.Count > 0) b.AppendLine().AppendLine("Removed:").AppendLine(string.Join(Environment.NewLine, r.RemovedFiles));
-        if (r.ErrorDetails.Count > 0) b.AppendLine().AppendLine("Restore errors:").AppendLine(string.Join(Environment.NewLine, r.ErrorDetails.Select(x => $"{x.File}: {x.Error}")));
-        if (r.LogPath is not null) b.AppendLine().AppendLine($"Restore log: {r.LogPath}");
-        return b.ToString().TrimEnd();
     }
     void Clear_Click(object sender, RoutedEventArgs e) { _clear(); Close(); }
     void Close_Click(object sender, RoutedEventArgs e) => Close();
@@ -71,13 +70,15 @@ public partial class DeployResultWindow : Window
             Title = r.Cancelled ? "Deployment Cancelled" : r.DryRun ? "Dry Run Completed" : r.Errors == 0 ? "Deploy Completed" : "Deployment Completed With Errors";
             Status = r.Cancelled ? "Stopped at your request. Files already deployed and their backups were kept; no file was left partly written."
                 : r.DryRun ? "No files were modified." : r.Errors == 0 ? "✓ Deployment Completed Successfully" : "Deployment Completed With Errors";
-            if (!r.DryRun && r.Restorable.Count > 0 && (r.Errors > 0 || r.Cancelled)) Status += " Use Restore Target to put the target back the way it was before this deployment.";
+            if (!r.DryRun && r.AutoRestore is null && r.Restorable.Count > 0 && (r.Errors > 0 || r.Cancelled)) Status += " Use Restore Target to put the target back the way it was before this deployment.";
+            if (r.AutoRestore is { } auto) { Title = auto.Errors == 0 ? "Deployment Failed — Target Restored" : "Deployment Failed — Restore Incomplete"; Status = auto.Errors == 0 ? "Deployment Completed With Errors. Every file it had written was undone automatically." : "Deployment Completed With Errors. Some files could not be restored automatically; see below."; }
             Summary = $"Total Files: {r.Total}\nSuccessful: {r.Successful}\nNew Files: {r.NewFiles}\nExisting Files: {r.ExistingFiles}\nCompressed Backups: {r.Backups}\nErrors: {r.Errors}"
                 + (r.Cancelled ? $"\nNot Attempted: {r.NotAttempted}" : "");
             var b = new StringBuilder(); if (r.DryRun && r.DirectoriesToCreate.Count > 0) b.AppendLine("Directories that would be created:").AppendLine(string.Join(Environment.NewLine, r.DirectoriesToCreate)).AppendLine();
             b.AppendLine(r.DryRun ? "Files analyzed:" : "Files deployed:").AppendLine(string.Join(Environment.NewLine, r.DeployedFiles));
             if (r.BackupFiles.Count > 0) b.AppendLine().AppendLine("Compressed backups:").AppendLine(string.Join(Environment.NewLine, r.BackupFiles));
             if (r.ErrorDetails.Count > 0) b.AppendLine().AppendLine("Errors:").AppendLine(string.Join(Environment.NewLine, r.ErrorDetails.Select(x => $"{x.File}: {x.Error}")));
+            if (r.RestorePoint?.ManifestPath is { } point) b.AppendLine().AppendLine($"Restore point (use Restore History to undo this deployment later): {point}");
             Details = b.Length == 0 ? "No files selected." : b.ToString();
         }
     }

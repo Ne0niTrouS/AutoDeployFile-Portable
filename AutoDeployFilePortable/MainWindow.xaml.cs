@@ -47,7 +47,12 @@ public partial class MainWindow : Window
     }
 
     void Window_Loaded(object sender, RoutedEventArgs e) => EnableShellDrop();
-    void Window_ContentRendered(object sender, EventArgs e) => EnableShellDrop();
+    void Window_ContentRendered(object sender, EventArgs e)
+    {
+        EnableShellDrop();
+        // Deferred so the main window is painted before the interrupted-deployment prompt appears over it.
+        Dispatcher.BeginInvoke(new Action(_viewModel.CheckInterruptedDeployments), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
 
     /// <summary>
     /// Hands the whole window back to the shell drop protocol.

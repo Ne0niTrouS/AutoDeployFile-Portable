@@ -10,3 +10,11 @@ public static class FileHelper
         return result;
     }
 }
+public static class HashHelper
+{
+    public static async Task<string> Sha256Async(string path, CancellationToken ct = default)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+        return Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream, ct));
+    }
+}
