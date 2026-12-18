@@ -159,6 +159,70 @@ try
     var noAuto = await pointService.DeployAsync(await scanner.ScanAsync(autoSource), autoTarget, new DeployOptions { AutoRestoreOnError = true });
     Assert(noAuto.Errors == 0 && noAuto.AutoRestore is null, "a clean deployment is not auto restored");
 
+    // Selective restore: only the chosen files of a restore point are undone, always in reverse deployment order,
+    // and the point stays open until every file is back.
+    var pickSource = Path.Combine(root, "pickSource"); var pickTarget = Path.Combine(root, "pickTarget");
+    Directory.CreateDirectory(Path.Combine(pickSource, "plugins")); Directory.CreateDirectory(pickTarget);
+    await File.WriteAllTextAsync(Path.Combine(pickSource, "app.dll"), "new-app"); await File.WriteAllTextAsync(Path.Combine(pickTarget, "app.dll"), "old-app");
+    await File.WriteAllTextAsync(Path.Combine(pickSource, "config.json"), "new-config"); await File.WriteAllTextAsync(Path.Combine(pickTarget, "config.json"), "old-config");
+    await File.WriteAllTextAsync(Path.Combine(pickSource, "plugins", "a.dll"), "plugin-a"); await File.WriteAllTextAsync(Path.Combine(pickSource, "plugins", "b.dll"), "plugin-b");
+    var pick = (await pointService.DeployAsync(await scanner.ScanAsync(pickSource), pickTarget, new DeployOptions())).RestorePoint!;
+    DeployedItem Item(DeployManifest m, string rel) => m.Items.Single(x => x.RelativePath == rel);
+    var app = Item(pick, "app.dll"); var config = Item(pick, "config.json"); var pluginA = Item(pick, Path.Combine("plugins", "a.dll")); var pluginB = Item(pick, Path.Combine("plugins", "b.dll"));
+
+    var onlyApp = await pointRestorer.RestoreAsync(pick, [app]);
+    Assert(onlyApp.Total == 1 && onlyApp.RestoredFromBackup == 1 && onlyApp.Errors == 0, "only the selected file is restored");
+    Assert(await File.ReadAllTextAsync(app.Destination) == "old-app", "the selected file is back to its original content");
+    Assert(await File.ReadAllTextAsync(config.Destination) == "new-config", "an unselected overwritten file keeps the deployed content");
+    Assert(File.Exists(pluginA.Destination) && File.Exists(pluginB.Destination), "unselected new files are kept");
+    var pickOnDisk = points.Load(pick.ManifestPath!)!;
+    Assert(pickOnDisk.RestoredItems.SequenceEqual([app.Destination]) && !pickOnDisk.IsRestored && pickOnDisk.CanRestore, "a partial selection keeps the restore point open");
+
+    var again = await pointRestorer.RestoreAsync(pickOnDisk, [Item(pickOnDisk, "app.dll")]);
+    Assert(again.Total == 0 && again.Errors == 0, "an already restored file is not restored twice, even from a reloaded point");
+
+    var onePlugin = await pointRestorer.RestoreAsync(pick, [pluginA]);
+    Assert(onePlugin.RemovedNewFiles == 1 && !File.Exists(pluginA.Destination), "a selected new file is removed");
+    Assert(Directory.Exists(Path.GetDirectoryName(pluginB.Destination)!), "a created folder that still holds a deployed file is kept");
+
+    // A file changed after the deployment is skipped as before, unless the restore is forced.
+    await File.WriteAllTextAsync(pluginB.Destination, "edited by hand after deploy");
+    var skipped = await pointRestorer.RestoreAsync(pick, [pluginB]);
+    Assert(skipped.SkippedChanged.SequenceEqual([pluginB.RelativePath]) && File.Exists(pluginB.Destination), "a changed selected file is skipped");
+    var forced = await pointRestorer.RestoreAsync(pick, [pluginB], force: true);
+    Assert(forced.Errors == 0 && forced.RemovedNewFiles == 1 && !File.Exists(pluginB.Destination), "a forced restore acts on a changed file");
+    Assert(!Directory.Exists(Path.GetDirectoryName(pluginB.Destination)!), "the created folder is removed once it is empty");
+
+    // Selecting the last remaining file closes the restore point, exactly as a full restore would.
+    var last = await pointRestorer.RestoreAsync(pick, [config]);
+    Assert(last.Errors == 0 && await File.ReadAllTextAsync(config.Destination) == "old-config", "the last selected file is restored");
+    Assert(points.Load(pick.ManifestPath!)!.IsRestored, "restoring the last remaining file closes the restore point");
+    // pickOnDisk was loaded before most of those restores, as the history window may be while the result window restores.
+    var stale = await pointRestorer.RestoreAsync(pickOnDisk, [Item(pickOnDisk, Path.Combine("plugins", "a.dll"))]);
+    Assert(stale.Total == 0 && pickOnDisk.IsRestored, "a stale copy first picks up what was restored through another copy");
+
+    // Selection order does not matter, and a file from another deployment is rejected.
+    var orderSource = Path.Combine(root, "orderSource"); var orderTarget = Path.Combine(root, "orderTarget"); Directory.CreateDirectory(orderSource); Directory.CreateDirectory(orderTarget);
+    foreach (var n in new[] { "x.txt", "y.txt", "z.txt" }) await File.WriteAllTextAsync(Path.Combine(orderSource, n), n);
+    var orderPoint = (await pointService.DeployAsync(await scanner.ScanAsync(orderSource), orderTarget, new DeployOptions())).RestorePoint!;
+    var order = new List<string>();
+    await pointRestorer.RestoreAsync(orderPoint, [orderPoint.Items[0], orderPoint.Items[2]], progress: new ImmediateProgress<(int done, string file)>(x => order.Add(x.file)));
+    Assert(order.SequenceEqual([orderPoint.Items[2].RelativePath, orderPoint.Items[0].RelativePath]), "selected files are restored in reverse deployment order");
+    var threw = false; try { await pointRestorer.RestoreAsync(orderPoint, [app]); } catch (ArgumentException) { threw = true; }
+    Assert(threw, "a file from another deployment is rejected");
+
+    // A later deployment that wrote the same file, and has not been restored, supersedes it.
+    var supSource = Path.Combine(root, "supSource"); var supTarget = Path.Combine(root, "supTarget"); Directory.CreateDirectory(supSource); Directory.CreateDirectory(supTarget);
+    await File.WriteAllTextAsync(Path.Combine(supSource, "shared.txt"), "v1"); await File.WriteAllTextAsync(Path.Combine(supSource, "only-first.txt"), "first");
+    var first = (await pointService.DeployAsync(await scanner.ScanAsync(supSource), supTarget, new DeployOptions())).RestorePoint!;
+    File.Delete(Path.Combine(supSource, "only-first.txt")); await File.WriteAllTextAsync(Path.Combine(supSource, "shared.txt"), "v2");
+    var second = (await pointService.DeployAsync(await scanner.ScanAsync(supSource), supTarget, new DeployOptions())).RestorePoint!;
+    var sup = RestorePointService.SupersededBy(first, [first, second]);
+    Assert(sup.Count == 1 && sup[Item(first, "shared.txt").Destination] == second.StartTime, "a file written again by a later deployment is superseded");
+    Assert(RestorePointService.SupersededBy(second, [first, second]).Count == 0, "an earlier deployment never supersedes a later one");
+    await pointRestorer.RestoreAsync(second);
+    Assert(RestorePointService.SupersededBy(first, [first, points.Load(second.ManifestPath!)!]).Count == 0, "a later deployment that was restored no longer supersedes");
+
     Console.WriteLine("All dependency-free tests passed.");
 }
 finally { if (Directory.Exists(root)) Directory.Delete(root, true); }

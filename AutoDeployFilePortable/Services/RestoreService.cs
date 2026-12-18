@@ -17,22 +17,34 @@ public sealed class RestoreService(ZipService zip, RestorePointService? restoreP
     public Task<RestoreResult> RestoreAsync(DeployResult deployment, IProgress<(int done, string file)>? progress = null, CancellationToken ct = default)
         => RestoreAsync(deployment.RestorePoint ?? new DeployManifest { LogPath = deployment.LogPath, Items = [.. deployment.Restorable], DirectoriesCreated = [.. deployment.DirectoriesToCreate] }, progress, ct);
 
-    public async Task<RestoreResult> RestoreAsync(DeployManifest deployment, IProgress<(int done, string file)>? progress = null, CancellationToken ct = default)
+    public Task<RestoreResult> RestoreAsync(DeployManifest deployment, IProgress<(int done, string file)>? progress = null, CancellationToken ct = default)
+        => RestoreAsync(deployment, deployment.Items, false, progress, ct);
+
+    /// <summary>
+    /// Restores only the chosen files of a deployment, always in reverse deployment order whatever order they
+    /// were chosen in. With <paramref name="force"/>, a file that changed since the deployment is restored too
+    /// instead of being skipped. The restore point stays open until every one of its files is back.
+    /// </summary>
+    public async Task<RestoreResult> RestoreAsync(DeployManifest deployment, IEnumerable<DeployedItem> selected, bool force = false, IProgress<(int done, string file)>? progress = null, CancellationToken ct = default)
     {
+        var chosen = selected.ToHashSet();
+        if (chosen.Any(x => !deployment.Items.Contains(x))) throw new ArgumentException("Every file to restore must belong to the deployment being restored.", nameof(selected));
+        // Another copy of this restore point (the result window or the history window) may have put files back already.
+        AdoptRestoredFromDisk(deployment);
         // Reverse order unwinds the target the way it was built. Files already put back by an earlier,
         // interrupted restore are left out, so running the restore again simply finishes the job.
         var done = new HashSet<string>(deployment.RestoredItems, StringComparer.OrdinalIgnoreCase);
-        var items = Enumerable.Reverse(deployment.Items).Where(i => !done.Contains(i.Destination)).ToList();
+        var items = Enumerable.Reverse(deployment.Items).Where(i => chosen.Contains(i) && !done.Contains(i.Destination)).ToList();
         var result = new RestoreResult { Total = items.Count };
         var start = DateTime.Now; using var log = new LoggingService(start, "Restore"); result.LogPath = log.Path;
-        log.Write($"AutoDeployFile Portable — Restore{Environment.NewLine}Created by NeOniTrouS{Environment.NewLine}Start Time: {start:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}Target: {deployment.Target}{Environment.NewLine}Deployment Log: {deployment.LogPath ?? "(not supplied)"}{Environment.NewLine}Restore Point: {deployment.ManifestPath ?? "(in memory)"}{Environment.NewLine}Files To Restore: {items.Count}");
+        log.Write($"AutoDeployFile Portable — Restore{Environment.NewLine}Created by NeOniTrouS{Environment.NewLine}Start Time: {start:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}Target: {deployment.Target}{Environment.NewLine}Deployment Log: {deployment.LogPath ?? "(not supplied)"}{Environment.NewLine}Restore Point: {deployment.ManifestPath ?? "(in memory)"}{Environment.NewLine}Files To Restore: {items.Count} (selected {chosen.Count} of {deployment.Items.Count}){Environment.NewLine}Restore Changed Files: {force}");
         var count = 0;
         foreach (var item in items)
         {
             if (ct.IsCancellationRequested) { log.Write("CANCELLED"); break; }
             try
             {
-                if (item.DeployedHash is not null && File.Exists(item.Destination) && !string.Equals(await HashHelper.Sha256Async(item.Destination, ct), item.DeployedHash, StringComparison.OrdinalIgnoreCase))
+                if (!force && item.DeployedHash is not null && File.Exists(item.Destination) && !string.Equals(await HashHelper.Sha256Async(item.Destination, ct), item.DeployedHash, StringComparison.OrdinalIgnoreCase))
                 {
                     result.SkippedChanged.Add(item.RelativePath);
                     throw new InvalidOperationException("The file has changed since this deployment (edited, or replaced by a later deployment), so it was left as it is. Restore the later deployment first.");
@@ -73,6 +85,14 @@ public sealed class RestoreService(ZipService zip, RestorePointService? restoreP
         }
         log.Write($"SUMMARY{Environment.NewLine}Files To Restore: {result.Total}{Environment.NewLine}Restored From Backup: {result.RestoredFromBackup}{Environment.NewLine}New Files Removed: {result.RemovedNewFiles}{Environment.NewLine}Changed Since Deployment (skipped): {result.SkippedChanged.Count}{Environment.NewLine}Empty Directories Removed: {result.RemovedDirectories.Count}{Environment.NewLine}Errors: {result.Errors}{Environment.NewLine}End Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}Duration: {DateTime.Now - start}{Environment.NewLine}Final Status: {(result.Errors == 0 ? "RESTORED" : "RESTORED WITH ERRORS")}");
         return result;
+    }
+
+    void AdoptRestoredFromDisk(DeployManifest deployment)
+    {
+        if (restorePoints is null || deployment.ManifestPath is null || !File.Exists(deployment.ManifestPath)) return;
+        if (restorePoints.Load(deployment.ManifestPath) is not { } onDisk) return;
+        foreach (var d in onDisk.RestoredItems.Where(d => !deployment.RestoredItems.Contains(d, StringComparer.OrdinalIgnoreCase))) deployment.RestoredItems.Add(d);
+        if (onDisk.RestoredAt is not null && deployment.RestoredAt is null) { deployment.RestoredAt = onDisk.RestoredAt; deployment.RestoreLogPath = onDisk.RestoreLogPath; }
     }
 
     void SavePoint(DeployManifest point, LoggingService log)

@@ -85,9 +85,18 @@ A restore undoes exactly what that deployment wrote, in reverse order:
 There are four ways to restore:
 
 1. **Auto restore if deployment has errors** (main window, off by default so existing behaviour is unchanged): when any file fails, everything the deployment already wrote is undone immediately, so the target is never left half old and half new.
-2. **Restore Target** in the result window after a deployment with errors or a cancelled one. After a clean deployment the same button reads **Undo Deployment**, for when the right files were not the ones deployed.
-3. **Restore History** in the main window lists every restore point, newest first, and restores any of them at any later time.
+2. **Restore Target...** in the result window after a deployment with errors or a cancelled one. After a clean deployment the same button reads **Undo Deployment...**, for when the right files were not the ones deployed.
+3. **Restore History** in the main window lists every restore point, newest first; **Restore Files...** restores any of them at any later time.
 4. On start-up, a restore point still marked as running belongs to a deployment that never finished. It is marked **Interrupted** and the application offers to open Restore History.
+
+### Choosing which files to restore
+
+**Restore Target...**, **Undo Deployment...** and **Restore Files...** open the same checklist of every file the deployment wrote, showing what restoring it will do, its backup ZIP, its state and a note. Every file that is not restored yet starts ticked; untick what should keep the deployed version, or filter by path and use **Select All**, **Select None** or **Select Failed / Skipped**. **Restore Selected** undoes only the ticked files, still in reverse deployment order and with all the rules above.
+
+- Each file keeps its state: *Pending*, *Restored* (cannot be ticked again, so nothing is undone twice), *Failed* (with the reason; tick it to retry) or *Skipped* (changed since the deployment).
+- A changed file is skipped as usual. To restore it anyway, tick **Also restore files that changed after this deployment**; those changes are lost.
+- In Restore History, a file that a later deployment wrote again, and that later deployment has not been restored, is not ticked and its note reads *Deployed again later*. Restoring the newer deployment first clears it.
+- What has been restored is saved in the restore point, so the checklist can be reopened from either window to restore more, and the restore point is marked restored once its last file is back.
 
 Restore writes its own log next to the deployment log, as `Logs\YYYYMMDD\Restore_YYYYMMDD_HHmmss.log`, and the restore point records when it was restored.
 
