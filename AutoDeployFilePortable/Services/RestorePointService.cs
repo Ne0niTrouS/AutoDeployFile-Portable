@@ -51,6 +51,22 @@ public sealed class RestorePointService(string? logsRoot = null)
     }
 
     /// <summary>
+    /// The files of <paramref name="chosen"/> that a later deployment wrote again and has not put back, each with
+    /// the start time of the latest such deployment. Restoring one of them would replace that newer version.
+    /// </summary>
+    public static Dictionary<string, DateTime> SupersededBy(DeployManifest chosen, IEnumerable<DeployManifest> all)
+    {
+        var result = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        foreach (var later in all.Where(m => m.StartTime > chosen.StartTime && !ReferenceEquals(m, chosen)))
+        {
+            var putBack = new HashSet<string>(later.RestoredItems, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in later.Items.Where(i => !putBack.Contains(i.Destination) && chosen.Items.Any(c => string.Equals(c.Destination, i.Destination, StringComparison.OrdinalIgnoreCase))))
+                if (!result.TryGetValue(item.Destination, out var t) || later.StartTime > t) result[item.Destination] = later.StartTime;
+        }
+        return result;
+    }
+
+    /// <summary>
     /// A restore point still marked Running when no deployment is running belongs to a process that
     /// stopped without finishing: it crashed, was killed, or the machine lost power. Those are marked
     /// Interrupted and returned so the user can be offered a restore.
