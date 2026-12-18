@@ -8,9 +8,12 @@ public partial class DeployResultWindow : Window
 {
     readonly string _target; readonly Action _clear; readonly DeployResult _result;
     readonly RestoreService _restorer;
+    /// <summary>The deployment's restore point; an in-memory one only when no restore point store was supplied.</summary>
+    readonly DeployManifest _point;
     public DeployResultWindow(DeployResult result, string target, Action clear, RestoreService restorer)
     {
         InitializeComponent(); _target = target; _clear = clear; _result = result; _restorer = restorer; DataContext = new ResultDisplay(result);
+        _point = result.RestorePoint ?? new DeployManifest { LogPath = result.LogPath, Target = target, StartTime = DateTime.Now, Items = [.. result.Restorable], DirectoriesCreated = [.. result.DirectoriesToCreate] };
         if (result.AutoRestore is { } auto)
         {
             RestoreStatus.Visibility = Visibility.Visible;
@@ -21,7 +24,7 @@ public partial class DeployResultWindow : Window
         if (!result.DryRun && (result.RestorePoint?.CanRestore ?? result.Restorable.Count > 0))
         {
             RestoreButton.Visibility = Visibility.Visible;
-            if (result.Errors == 0 && !result.Cancelled) { RestoreButton.Style = (Style)FindResource("SecondaryButton"); RestoreButton.ClearValue(BackgroundProperty); RestoreButton.Content = "Undo Deployment"; }
+            if (result.Errors == 0 && !result.Cancelled) { RestoreButton.Style = (Style)FindResource("SecondaryButton"); RestoreButton.ClearValue(BackgroundProperty); RestoreButton.Content = "Undo Deployment..."; }
         }
     }
     void OpenTarget_Click(object sender, RoutedEventArgs e)
@@ -29,36 +32,22 @@ public partial class DeployResultWindow : Window
         if (!Directory.Exists(_target)) { MessageBox.Show("The target folder does not exist.", "Open Target Folder", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_target}\"") { UseShellExecute = true });
     }
-    async void Restore_Click(object sender, RoutedEventArgs e)
+    void Restore_Click(object sender, RoutedEventArgs e)
     {
-        var fromBackup = _result.Restorable.Count(x => x.Existed && x.BackupPath is not null);
-        var toRemove = _result.Restorable.Count - fromBackup;
-        var confirm = $"This will put the target back the way it was before this deployment.\n\n"
-            + $"Files restored from their backup ZIP: {fromBackup}\n"
-            + $"Files added by this deployment and removed again: {toRemove}\n\n"
-            + "Folders this deployment created are removed only if they are empty afterwards. Backup ZIP files are kept.\n\n"
-            + "The newly deployed files will be replaced or deleted. Continue?";
-        if (MessageBox.Show(confirm, "Confirm Restore", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        RestoreButton.IsEnabled = false;
-        RestoreStatus.Visibility = Visibility.Visible; RestoreStatus.Text = "Restoring...";
-        try
-        {
-            var progress = new Progress<(int done, string file)>(x => RestoreStatus.Text = $"Restoring {x.done} / {_result.Restorable.Count}: {x.file}");
-            var restore = await _restorer.RestoreAsync(_result, progress);
-            RestoreStatus.Text = restore.Errors == 0
-                ? $"Restore completed. {restore.RestoredFromBackup} file(s) restored from backup, {restore.RemovedNewFiles} new file(s) removed, {restore.RemovedDirectories.Count} empty folder(s) removed."
-                : $"Restore completed with {restore.Errors} error(s). {restore.RestoredFromBackup} file(s) restored from backup, {restore.RemovedNewFiles} new file(s) removed.";
-            DetailsBox.Text = RestoreText.Describe(restore) + Environment.NewLine + Environment.NewLine + DetailsBox.Text;
-            // Files already put back are recorded in the restore point, so after a partial failure the
-            // button stays to finish the rest; once everything is back it is spent.
-            if (restore.Errors == 0) RestoreButton.Visibility = Visibility.Collapsed; else RestoreButton.IsEnabled = true;
-        }
-        catch (Exception ex)
-        {
-            RestoreStatus.Text = "Restore failed.";
-            RestoreButton.IsEnabled = true;
-            MessageBox.Show(ex.Message, "Restore failed", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        // This is the newest deployment, so no later one can have written its files again.
+        new RestoreSelectionWindow(_point, _restorer, OnRestored) { Owner = this }.ShowDialog();
+        // What is restored lives in the restore point, so after a partial restore the button stays to pick
+        // more; once every file is back it is spent.
+        if (_point.Items.All(i => _point.RestoredItems.Contains(i.Destination, StringComparer.OrdinalIgnoreCase))) { RestoreButton.IsEnabled = false; RestoreButton.Content = "All Files Restored"; }
+    }
+    void OnRestored(RestoreResult restore)
+    {
+        var left = _point.Items.Count(i => !_point.RestoredItems.Contains(i.Destination, StringComparer.OrdinalIgnoreCase));
+        RestoreStatus.Visibility = Visibility.Visible;
+        RestoreStatus.Text = (restore.Errors == 0 ? "Restore completed. " : $"Restore completed with {restore.Errors} error(s). ")
+            + $"{restore.RestoredFromBackup} file(s) restored from backup, {restore.RemovedNewFiles} new file(s) removed, {restore.RemovedDirectories.Count} empty folder(s) removed."
+            + (left > 0 ? $" {left} file(s) still as deployed." : " Every deployed file has been restored.");
+        DetailsBox.Text = RestoreText.Describe(restore) + Environment.NewLine + Environment.NewLine + DetailsBox.Text;
     }
     void Clear_Click(object sender, RoutedEventArgs e) { _clear(); Close(); }
     void Close_Click(object sender, RoutedEventArgs e) => Close();
@@ -70,7 +59,7 @@ public partial class DeployResultWindow : Window
             Title = r.Cancelled ? "Deployment Cancelled" : r.DryRun ? "Dry Run Completed" : r.Errors == 0 ? "Deploy Completed" : "Deployment Completed With Errors";
             Status = r.Cancelled ? "Stopped at your request. Files already deployed and their backups were kept; no file was left partly written."
                 : r.DryRun ? "No files were modified." : r.Errors == 0 ? "✓ Deployment Completed Successfully" : "Deployment Completed With Errors";
-            if (!r.DryRun && r.AutoRestore is null && r.Restorable.Count > 0 && (r.Errors > 0 || r.Cancelled)) Status += " Use Restore Target to put the target back the way it was before this deployment.";
+            if (!r.DryRun && r.AutoRestore is null && r.Restorable.Count > 0 && (r.Errors > 0 || r.Cancelled)) Status += " Use Restore Target to choose which files to put back the way they were before this deployment.";
             if (r.AutoRestore is { } auto) { Title = auto.Errors == 0 ? "Deployment Failed — Target Restored" : "Deployment Failed — Restore Incomplete"; Status = auto.Errors == 0 ? "Deployment Completed With Errors. Every file it had written was undone automatically." : "Deployment Completed With Errors. Some files could not be restored automatically; see below."; }
             Summary = $"Total Files: {r.Total}\nSuccessful: {r.Successful}\nNew Files: {r.NewFiles}\nExisting Files: {r.ExistingFiles}\nCompressed Backups: {r.Backups}\nErrors: {r.Errors}"
                 + (r.Cancelled ? $"\nNot Attempted: {r.NotAttempted}" : "");
